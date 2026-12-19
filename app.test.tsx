@@ -141,6 +141,35 @@ const RPC = {
   saveBot: () => ({ ok: true }),
   publishBot: () => ({ ok: true }),
   deleteBot: () => ({ ok: true }),
+  exportBots: () => ({
+    filename: "bb-bot-pirate.json",
+    data: {
+      format: "bb-plugin-bots" as const,
+      version: 1 as const,
+      exportedAt: "2026-12-19T00:00:00.000Z",
+      bots: [
+        {
+          name: "Pirate",
+          emoji: "🏴‍☠️",
+          avatar: null,
+          instructions: "Always answer in pirate speak.",
+          providerId: "codex",
+          model: "gpt-5.5",
+          reasoningLevel: "medium" as const,
+          project: null,
+        },
+      ],
+    },
+  }),
+  importBots: () => ({
+    imported: 2,
+    published: 1,
+    drafts: 1,
+    bots: [
+      { botId: "bot_new_1", name: "Pirate (2)", status: "published" as const },
+      { botId: "bot_new_2", name: "", status: "draft" as const },
+    ],
+  }),
 };
 
 async function loadPanel() {
@@ -226,6 +255,66 @@ describe("bots nav panel", () => {
       (call) => call.method === "createBot",
     );
     expect(createCall?.input).toBeNull();
+    slot.lifecycle.unmount();
+  });
+
+  it("exports selected bots from the Bots actions dialog", async () => {
+    const panel = await loadPanel();
+    const slot = renderSlot(panel, { subPath: "" }, { rpc: RPC });
+
+    (await slot.findByLabelText("Bots actions")).click();
+    (await slot.findByRole("menuitem", { name: "Export bots…" })).click();
+    await slot.findByText("Export bots");
+
+    const builderCheckbox = slot.getByRole("checkbox", { name: "Builder" });
+    expect((builderCheckbox as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(builderCheckbox);
+    fireEvent.click(slot.getByRole("button", { name: "Export" }));
+
+    await waitFor(() =>
+      expect(slot.inspection.rpcCalls).toContainEqual(
+        expect.objectContaining({
+          method: "exportBots",
+          input: { botIds: ["bot_1", "bot_3"] },
+        }),
+      ),
+    );
+    slot.lifecycle.unmount();
+  });
+
+  it("imports bots from a JSON file in the Bots actions dialog", async () => {
+    const panel = await loadPanel();
+    const slot = renderSlot(panel, { subPath: "" }, { rpc: RPC });
+
+    (await slot.findByLabelText("Bots actions")).click();
+    (await slot.findByRole("menuitem", { name: "Import bots…" })).click();
+    await slot.findByText("Import bots");
+
+    const file = new File(
+      [
+        JSON.stringify({
+          format: "bb-plugin-bots",
+          version: 1,
+          exportedAt: "2026-12-19T00:00:00.000Z",
+          bots: [],
+        }),
+      ],
+      "bots.json",
+      { type: "application/json" },
+    );
+    fireEvent.change(slot.getByLabelText("Bot export file"), {
+      target: { files: [file] },
+    });
+    fireEvent.click(slot.getByRole("button", { name: "Import" }));
+
+    await waitFor(() =>
+      expect(slot.inspection.rpcCalls).toContainEqual(
+        expect.objectContaining({
+          method: "importBots",
+          input: { json: expect.stringContaining('"format":"bb-plugin-bots"') },
+        }),
+      ),
+    );
     slot.lifecycle.unmount();
   });
 

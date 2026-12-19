@@ -12,6 +12,9 @@ export const MAX_INSTRUCTIONS = 3500;
 
 export const MAX_NAME = 60;
 
+export const EXPORT_FORMAT = "bb-plugin-bots" as const;
+export const EXPORT_VERSION = 1 as const;
+
 /**
  * The curated emoji set, grouped for the picker UI. Order within and across
  * groups matches the flat EMOJIS list below, which is derived from this so
@@ -83,6 +86,42 @@ export interface Bot {
   status: BotStatus;
   createdAt: number;
   updatedAt: number;
+}
+
+export interface BotExportProject {
+  id: string;
+  name: string;
+}
+
+export interface BotExportEntry {
+  name: string;
+  emoji: string;
+  avatar: BlobAvatar | null;
+  instructions: string;
+  providerId: string;
+  model: string;
+  reasoningLevel: ReasoningLevel | null;
+  project: BotExportProject | null;
+}
+
+export interface BotExportFile {
+  format: typeof EXPORT_FORMAT;
+  version: typeof EXPORT_VERSION;
+  exportedAt: string;
+  bots: BotExportEntry[];
+}
+
+/** Returns a name that does not collide with any name in `taken`. */
+export function uniqueBotName(base: string, taken: ReadonlySet<string>): string {
+  const trimmed = base.trim();
+  if (trimmed.length === 0) return "";
+  const normalize = (value: string) => value.toLowerCase();
+  if (!taken.has(normalize(trimmed))) return trimmed;
+  for (let suffixNumber = 2; ; suffixNumber += 1) {
+    const suffix = ` (${suffixNumber})`;
+    const candidate = `${trimmed.slice(0, MAX_NAME - suffix.length).trimEnd()}${suffix}`;
+    if (!taken.has(normalize(candidate))) return candidate;
+  }
 }
 
 export function pickEmoji(): string {
