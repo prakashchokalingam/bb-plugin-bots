@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { BotExportDialog, BotImportDialog } from "@/components/BotTransferDialogs";
 import { COARSE_POINTER_HEADER_ICON_BUTTON_CLASS } from "@/components/ui/coarse-pointer-sizing";
 import { Icon } from "@/components/ui/icon";
+import { Input } from "@/components/ui/input";
 import { formatRelative, useRelativeClock } from "@/components/relative-time";
 import { BotAvatar } from "@/components/BotAvatar";
 import { useBotsRpc, useQuery } from "@/components/use-query";
@@ -83,6 +84,7 @@ export function BotRail({ selectedBotId, selectedThreadId = null }: { selectedBo
   const { data, error } = useQuery(() => rpc.call("listRail", null), "rail");
   const [width, setWidth] = useState<number>(() => readStoredWidth());
   const [isCreating, setIsCreating] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
   const [menuBotId, setMenuBotId] = useState<string | null>(null);
   const [actionsOpen, setActionsOpen] = useState(false);
   const [transferDialog, setTransferDialog] = useState<"export" | "import" | null>(null);
@@ -144,6 +146,13 @@ export function BotRail({ selectedBotId, selectedThreadId = null }: { selectedBo
   }
 
   const bots = data?.bots ?? [];
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const filteredBots = normalizedSearch === ""
+    ? bots
+    : bots.filter((bot) =>
+        [displayName(bot), bot.instructions, bot.providerId, bot.model]
+          .some((value) => value.toLowerCase().includes(normalizedSearch)),
+      );
 
   return (
     <div
@@ -220,6 +229,24 @@ export function BotRail({ selectedBotId, selectedThreadId = null }: { selectedBo
         </div>
       </div>
 
+      <div className="shrink-0 border-b border-border p-2">
+        <div className="relative">
+          <Icon
+            name="Search"
+            className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+            aria-hidden
+          />
+          <Input
+            type="search"
+            aria-label="Find a bot"
+            placeholder="Search bots…"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            className="pl-8"
+          />
+        </div>
+      </div>
+
       <div className="min-h-0 flex-1 overflow-y-auto">
         {error !== null ? (
           <p className="p-3 text-sm text-destructive">{error}</p>
@@ -235,9 +262,13 @@ export function BotRail({ selectedBotId, selectedThreadId = null }: { selectedBo
               New bot
             </Button>
           </div>
+        ) : filteredBots.length === 0 ? (
+          <p className="p-4 text-center text-sm text-muted-foreground">
+            No bots match your search.
+          </p>
         ) : (
           <ul>
-            {bots.map((bot) => {
+            {filteredBots.map((bot) => {
               const isSelected = bot.id === selectedBotId;
               const isDraft = bot.status === "draft";
               const isExpanded = expanded.includes(bot.id);

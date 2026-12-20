@@ -212,6 +212,27 @@ describe("bots nav panel", () => {
     slot.lifecycle.unmount();
   });
 
+  it("filters bots by search and opens the matching bot", async () => {
+    const panel = await loadPanel();
+    const slot = renderSlot(panel, { subPath: "" }, { rpc: RPC });
+
+    const search = await slot.findByLabelText("Find a bot");
+    fireEvent.change(search, { target: { value: "bUiLd" } });
+    await slot.findByText("Builder");
+    expect(slot.queryByText("Pirate")).toBeNull();
+
+    fireEvent.click(slot.getByText("Builder"));
+    expect(slot.inspection.navigateCalls).toContainEqual({
+      method: "toPluginPanel",
+      path: "bots",
+      options: { subPath: "bot_2" },
+    });
+
+    fireEvent.change(search, { target: { value: "no-such-bot" } });
+    await slot.findByText("No bots match your search.");
+    slot.lifecycle.unmount();
+  });
+
   it("opens a bot and expands its threads from the row", async () => {
     const panel = await loadPanel();
     const slot = renderSlot(panel, { subPath: "" }, { rpc: RPC });
