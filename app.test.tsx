@@ -341,6 +341,7 @@ describe("bots nav panel", () => {
     fireEvent.change(slot.getByLabelText("Bot export file"), {
       target: { files: [file] },
     });
+    expect(slot.getByText("bots.json")).toBeTruthy();
     fireEvent.click(slot.getByRole("button", { name: "Import" }));
 
     await waitFor(() =>

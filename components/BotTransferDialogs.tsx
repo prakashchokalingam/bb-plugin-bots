@@ -15,6 +15,20 @@ import {
 } from "@/components/ui/dialog";
 import { useBotsRpc } from "@/components/use-query";
 import { displayName, type Bot } from "@/bots";
+import { cn } from "@/lib/utils";
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB"];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  const rounded = value >= 10 ? Math.round(value) : Math.round(value * 10) / 10;
+  return `${rounded} ${units[unit]}`;
+}
 
 function downloadJson(filename: string, data: unknown): void {
   if (typeof URL.createObjectURL !== "function") return;
@@ -256,16 +270,58 @@ export function BotImportDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <input
-          type="file"
-          accept=".json,application/json"
-          aria-label="Bot export file"
-          onChange={(event) => {
-            setFile(event.target.files?.[0] ?? null);
-            setError(null);
-          }}
-          className="block w-full text-sm"
-        />
+        <div
+          className={cn(
+            "relative overflow-hidden rounded-lg border border-dashed border-border transition-colors duration-150 hover:border-foreground/25 hover:bg-accent/40 focus-within:border-ring focus-within:ring-1 focus-within:ring-ring",
+            file !== null && "border-solid bg-accent/30 hover:bg-accent/50",
+          )}
+        >
+          <input
+            type="file"
+            accept=".json,application/json"
+            aria-label="Bot export file"
+            disabled={isBusy}
+            onChange={(event) => {
+              setFile(event.target.files?.[0] ?? null);
+              setError(null);
+            }}
+            className="absolute inset-0 z-10 size-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+          />
+          {file === null ? (
+            <div className="flex flex-col items-center gap-2.5 px-4 py-6 text-center">
+              <span className="flex size-10 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-xs">
+                <Icon name="FileText" className="size-5" aria-hidden />
+              </span>
+              <span className="space-y-0.5">
+                <span className="block text-sm font-medium">
+                  Choose an export file
+                </span>
+                <span className="block text-xs text-muted-foreground">
+                  Click to browse for a JSON file.
+                </span>
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-3 px-4 py-3">
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-foreground shadow-xs">
+                <Icon name="FileText" className="size-5" aria-hidden />
+              </span>
+              <span className="min-w-0 flex-1 text-left">
+                <span className="block truncate text-sm font-medium">
+                  {file.name}
+                </span>
+                <span className="block text-xs text-muted-foreground">
+                  {formatFileSize(file.size)} · Click to choose a different file
+                </span>
+              </span>
+              <Icon
+                name="CircleCheck"
+                className="size-4 shrink-0 text-muted-foreground"
+                aria-hidden
+              />
+            </div>
+          )}
+        </div>
 
         {error === null ? null : (
           <p role="alert" className="text-sm text-destructive">
