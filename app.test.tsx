@@ -282,6 +282,42 @@ describe("bots nav panel", () => {
     slot.lifecycle.unmount();
   });
 
+  it("searches bots in the export dialog and selects only visible matches", async () => {
+    const panel = await loadPanel();
+    const slot = renderSlot(panel, { subPath: "" }, { rpc: RPC });
+
+    (await slot.findByLabelText("Bots actions")).click();
+    (await slot.findByRole("menuitem", { name: "Export bots…" })).click();
+    await slot.findByText("Export bots");
+
+    fireEvent.click(slot.getByRole("checkbox", { name: "Select all" }));
+
+    const search = slot.getByLabelText("Search bots");
+    fireEvent.change(search, { target: { value: "no-such-bot" } });
+    await slot.findByText("No bots match your search.");
+    expect(
+      (slot.getByRole("checkbox", { name: "Select all" }) as HTMLInputElement)
+        .disabled,
+    ).toBe(true);
+
+    fireEvent.change(search, { target: { value: "build" } });
+    expect(slot.getByRole("checkbox", { name: "Builder" })).toBeTruthy();
+    expect(slot.queryByRole("checkbox", { name: "Pirate" })).toBeNull();
+
+    fireEvent.click(slot.getByRole("checkbox", { name: "Select all" }));
+    fireEvent.click(slot.getByRole("button", { name: "Export" }));
+
+    await waitFor(() =>
+      expect(slot.inspection.rpcCalls).toContainEqual(
+        expect.objectContaining({
+          method: "exportBots",
+          input: { botIds: ["bot_2"] },
+        }),
+      ),
+    );
+    slot.lifecycle.unmount();
+  });
+
   it("imports bots from a JSON file in the Bots actions dialog", async () => {
     const panel = await loadPanel();
     const slot = renderSlot(panel, { subPath: "" }, { rpc: RPC });

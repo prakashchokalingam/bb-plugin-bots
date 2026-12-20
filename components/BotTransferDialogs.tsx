@@ -3,6 +3,8 @@ import { toast } from "sonner";
 import { BotAvatar } from "@/components/BotAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Icon } from "@/components/ui/icon";
+import { Input } from "@/components/ui/input";
 import {
   Dialog,
   DialogContent,
@@ -40,18 +42,28 @@ export function BotExportDialog({
 }) {
   const rpc = useBotsRpc();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [query, setQuery] = useState("");
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setSelectedIds(bots.map((bot) => bot.id));
+    setQuery("");
     setError(null);
   }, [open, bots]);
 
   const selected = new Set(selectedIds);
-  const allSelected =
-    bots.length > 0 && bots.every((bot) => selected.has(bot.id));
+  const normalizedQuery = query.trim().toLowerCase();
+  const filteredBots = normalizedQuery === ""
+    ? bots
+    : bots.filter((bot) =>
+        displayName(bot).toLowerCase().includes(normalizedQuery),
+      );
+  const filteredIds = filteredBots.map((bot) => bot.id);
+  const allFilteredSelected =
+    filteredBots.length > 0 &&
+    filteredBots.every((bot) => selected.has(bot.id));
 
   function toggleBot(botId: string) {
     setSelectedIds((current) =>
@@ -59,6 +71,15 @@ export function BotExportDialog({
         ? current.filter((id) => id !== botId)
         : [...current, botId],
     );
+  }
+
+  function toggleAllFiltered() {
+    if (allFilteredSelected) {
+      const hidden = new Set(filteredIds);
+      setSelectedIds((current) => current.filter((id) => !hidden.has(id)));
+      return;
+    }
+    setSelectedIds((current) => [...new Set([...current, ...filteredIds])]);
   }
 
   async function exportSelected() {
@@ -94,46 +115,66 @@ export function BotExportDialog({
           <p className="text-sm text-muted-foreground">No bots to export.</p>
         ) : (
           <div className="space-y-3">
+            <div className="relative">
+              <Icon
+                name="Search"
+                className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                aria-hidden
+              />
+              <Input
+                type="search"
+                aria-label="Search bots"
+                placeholder="Search bots…"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                className="pl-8"
+              />
+            </div>
             <label className="flex items-center gap-2 text-sm font-medium">
               <input
                 type="checkbox"
-                checked={allSelected}
-                onChange={() =>
-                  setSelectedIds(allSelected ? [] : bots.map((bot) => bot.id))
-                }
+                checked={allFilteredSelected}
+                disabled={filteredBots.length === 0}
+                onChange={toggleAllFiltered}
               />
               Select all
             </label>
-            <ul className="max-h-72 divide-y overflow-y-auto rounded-lg border border-border">
-              {bots.map((bot) => (
-                <li key={bot.id}>
-                  <label className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm hover:bg-accent">
-                    <input
-                      type="checkbox"
-                      checked={selected.has(bot.id)}
-                      onChange={() => toggleBot(bot.id)}
-                    />
-                    <BotAvatar
-                      botId={bot.id}
-                      emoji={bot.emoji}
-                      avatar={bot.avatar}
-                      size="sm"
-                    />
-                    <span className="min-w-0 flex-1 truncate">
-                      {displayName(bot)}
-                    </span>
-                    {bot.status === "draft" ? (
-                      <Badge
-                        variant="outline"
-                        className="shrink-0 px-1 py-0 text-[10px]"
-                      >
-                        DRAFT
-                      </Badge>
-                    ) : null}
-                  </label>
-                </li>
-              ))}
-            </ul>
+            {filteredBots.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
+                No bots match your search.
+              </p>
+            ) : (
+              <ul className="max-h-72 divide-y overflow-y-auto rounded-lg border border-border">
+                {filteredBots.map((bot) => (
+                  <li key={bot.id}>
+                    <label className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm hover:bg-accent">
+                      <input
+                        type="checkbox"
+                        checked={selected.has(bot.id)}
+                        onChange={() => toggleBot(bot.id)}
+                      />
+                      <BotAvatar
+                        botId={bot.id}
+                        emoji={bot.emoji}
+                        avatar={bot.avatar}
+                        size="sm"
+                      />
+                      <span className="min-w-0 flex-1 truncate">
+                        {displayName(bot)}
+                      </span>
+                      {bot.status === "draft" ? (
+                        <Badge
+                          variant="outline"
+                          className="shrink-0 px-1 py-0 text-[10px]"
+                        >
+                          DRAFT
+                        </Badge>
+                      ) : null}
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
 
