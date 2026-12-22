@@ -4,8 +4,10 @@ import { toast } from "sonner";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { BotExportDialog, BotImportDialog } from "@/components/BotTransferDialogs";
 import { COARSE_POINTER_HEADER_ICON_BUTTON_CLASS } from "@/components/ui/coarse-pointer-sizing";
 import { Icon } from "@/components/ui/icon";
+import { Input } from "@/components/ui/input";
 import { formatRelative, useRelativeClock } from "@/components/relative-time";
 import { BotAvatar } from "@/components/BotAvatar";
 import { useBotsRpc, useQuery } from "@/components/use-query";
@@ -82,7 +84,10 @@ export function BotRail({ selectedBotId, selectedThreadId = null }: { selectedBo
   const { data, error } = useQuery(() => rpc.call("listRail", null), "rail");
   const [width, setWidth] = useState<number>(() => readStoredWidth());
   const [isCreating, setIsCreating] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
   const [menuBotId, setMenuBotId] = useState<string | null>(null);
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const [transferDialog, setTransferDialog] = useState<"export" | "import" | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
   async function deleteBot() {
@@ -141,6 +146,13 @@ export function BotRail({ selectedBotId, selectedThreadId = null }: { selectedBo
   }
 
   const bots = data?.bots ?? [];
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const filteredBots = normalizedSearch === ""
+    ? bots
+    : bots.filter((bot) =>
+        [displayName(bot), bot.instructions, bot.providerId, bot.model]
+          .some((value) => value.toLowerCase().includes(normalizedSearch)),
+      );
 
   return (
     <div
@@ -149,15 +161,90 @@ export function BotRail({ selectedBotId, selectedThreadId = null }: { selectedBo
     >
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2">
         <h2 className="text-sm font-medium">Bots</h2>
-        <button
-          type="button"
-          aria-label={isCreating ? "Creating…" : "New bot"}
-          disabled={isCreating}
-          onClick={() => void createBot()}
-          className={`${COARSE_POINTER_HEADER_ICON_BUTTON_CLASS} inline-flex items-center justify-center hover:bg-accent disabled:opacity-50`}
-        >
-          <Icon name="Plus" className="size-4 shrink-0" aria-hidden />
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            aria-label={isCreating ? "Creating…" : "New bot"}
+            disabled={isCreating}
+            onClick={() => void createBot()}
+            className={`${COARSE_POINTER_HEADER_ICON_BUTTON_CLASS} inline-flex items-center justify-center hover:bg-accent disabled:opacity-50`}
+          >
+            <Icon name="Plus" className="size-4 shrink-0" aria-hidden />
+          </button>
+          <div
+            className="relative"
+            onBlur={(event) => {
+              const next = event.relatedTarget as Node | null;
+              if (next !== null && event.currentTarget.contains(next)) return;
+              setActionsOpen(false);
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return;
+              event.stopPropagation();
+              setActionsOpen(false);
+            }}
+          >
+            <button
+              type="button"
+              aria-label="Bots actions"
+              aria-haspopup="menu"
+              aria-expanded={actionsOpen}
+              onClick={() => setActionsOpen((open) => !open)}
+              className={`${COARSE_POINTER_HEADER_ICON_BUTTON_CLASS} inline-flex items-center justify-center hover:bg-accent`}
+            >
+              <Icon name="MoreHorizontal" className="size-4 shrink-0" aria-hidden />
+            </button>
+            {actionsOpen ? (
+              <div
+                role="menu"
+                aria-label="Bots actions"
+                className="absolute right-0 top-full z-50 mt-1 w-40 rounded-md border border-border bg-popover p-1 shadow-md"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={bots.length === 0}
+                  onClick={() => {
+                    setActionsOpen(false);
+                    setTransferDialog("export");
+                  }}
+                  className="block w-full rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent disabled:opacity-50"
+                >
+                  Export bots…
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setActionsOpen(false);
+                    setTransferDialog("import");
+                  }}
+                  className="block w-full rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent"
+                >
+                  Import bots…
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </div>
+
+      <div className="shrink-0 border-b border-border p-2">
+        <div className="relative">
+          <Icon
+            name="Search"
+            className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+            aria-hidden
+          />
+          <Input
+            type="search"
+            aria-label="Find a bot"
+            placeholder="Search bots…"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            className="pl-8"
+          />
+        </div>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -175,9 +262,13 @@ export function BotRail({ selectedBotId, selectedThreadId = null }: { selectedBo
               New bot
             </Button>
           </div>
+        ) : filteredBots.length === 0 ? (
+          <p className="p-4 text-center text-sm text-muted-foreground">
+            No bots match your search.
+          </p>
         ) : (
           <ul>
-            {bots.map((bot) => {
+            {filteredBots.map((bot) => {
               const isSelected = bot.id === selectedBotId;
               const isDraft = bot.status === "draft";
               const isExpanded = expanded.includes(bot.id);
@@ -266,6 +357,16 @@ export function BotRail({ selectedBotId, selectedThreadId = null }: { selectedBo
           <DialogFooter><DialogClose asChild><Button variant="outline" disabled={deleting}>Cancel</Button></DialogClose><Button variant="destructive" disabled={deleting} onClick={() => void deleteBot()}>{deleting ? "Deleting…" : "Delete"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <BotExportDialog
+        open={transferDialog === "export"}
+        onOpenChange={(open) => setTransferDialog(open ? "export" : null)}
+        bots={bots}
+      />
+      <BotImportDialog
+        open={transferDialog === "import"}
+        onOpenChange={(open) => setTransferDialog(open ? "import" : null)}
+      />
 
       <div
         onPointerDown={onResizePointerDown}

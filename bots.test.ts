@@ -8,6 +8,7 @@ import {
   INSTRUCTION_LIMIT,
   isSingleEmoji,
   MAX_INSTRUCTIONS,
+  MAX_NAME,
   normalizeEmoji,
   parseAvatar,
   parseRoute,
@@ -17,6 +18,7 @@ import {
   routeToSubPath,
   rowToBot,
   sortChats,
+  uniqueBotName,
   type Bot,
   type BotRow,
 } from "./bots.js";
@@ -376,5 +378,28 @@ describe("parseAvatar", () => {
 
   it("rejects an unknown shape", () => {
     expect(parseAvatar(JSON.stringify({ version: 1, type: "blob", shape: "spiral", color: "#123abc" }))).toBeNull();
+  });
+});
+
+describe("uniqueBotName", () => {
+  it("keeps the base name when it is free", () => {
+    expect(uniqueBotName("  Pirate  ", new Set(["builder"]))).toBe("Pirate");
+  });
+
+  it("adds the next free numeric suffix", () => {
+    expect(uniqueBotName("Pirate", new Set(["pirate", "pirate (2)"]))).toBe(
+      "Pirate (3)",
+    );
+  });
+
+  it("keeps the suffixed name within the bot name limit", () => {
+    const base = "x".repeat(MAX_NAME);
+    const result = uniqueBotName(base, new Set([base.toLowerCase()]));
+    expect(result.length).toBeLessThanOrEqual(MAX_NAME);
+    expect(result.endsWith(" (2)")).toBe(true);
+  });
+
+  it("leaves an empty name empty", () => {
+    expect(uniqueBotName("   ", new Set(["pirate"]))).toBe("");
   });
 });

@@ -687,3 +687,183 @@ describe("listModels", () => {
     ).toMatchObject({ bot: { reasoningLevel: "turbo" } });
   });
 });
+
+describe("exportBots / importBots", () => {
+  function exportedBot(overrides: Record<string, unknown> = {}) {
+    return {
+      name: "Pirate",
+      emoji: "🏴‍☠️",
+      avatar: { version: 1, type: "blob", shape: "round", color: "#a78bfa" },
+      instructions: "Always answer in pirate speak.",
+      providerId: "codex",
+      model: "gpt-5.5",
+      reasoningLevel: "medium",
+      project: null,
+      ...overrides,
+    };
+  }
+
+  function exportFile(bots: unknown[]) {
+    return JSON.stringify({
+      format: "bb-plugin-bots",
+      version: 1,
+      exportedAt: "2026-12-19T00:00:00.000Z",
+      bots,
+    });
+  }
+
+  it("exports only the selected bots with project names and no chats", async () => {
+    await createPublishedBot();
+    const { botId: secondId } = (await host.harness.behavior.callRpc(
+      "createBot",
+      null,
+    )) as { botId: string };
+    const avatar = { version: 1, type: "blob", shape: "triangle", color: "#123abc" };
+    await host.harness.behavior.callRpc("saveBot", {
+      botId: secondId,
+      patch: {
+        ...PATCH,
+        name: "Builder",
+        emoji: "🦉",
+        avatar,
+        projectId: "proj_work",
+      },
+    });
+    await host.harness.behavior.callRpc("publishBot", { botId: secondId });
+
+    const result = (await host.harness.behavior.callRpc("exportBots", {
+      botIds: [secondId],
+    })) as {
+      filename: string;
+      data: {
+        format: string;
+        version: number;
+        exportedAt: string;
+        bots: Record<string, unknown>[];
+      };
+    };
+
+    expect(result.filename).toBe("bb-bot-builder.json");
+    expect(result.data).toMatchObject({
+      format: "bb-plugin-bots",
+      version: 1,
+      bots: [
+        {
+          name: "Builder",
+          emoji: "🦉",
+          avatar,
+          instructions: PATCH.instructions,
+          providerId: "codex",
+          model: "gpt-5.5",
+          reasoningLevel: "medium",
+          project: { id: "proj_work", name: "Work" },
+        },
+      ],
+    });
+    expect(result.data.exportedAt).toEqual(expect.any(String));
+    expect(result.data.bots).toHaveLength(1);
+  });
+
+  it("rejects an export with no known bots", async () => {
+    await expect(
+      host.harness.behavior.callRpc("exportBots", { botIds: ["missing"] }),
+    ).rejects.toThrow("No bots selected to export");
+  });
+
+  it("imports a valid bot as a published copy, matches the project by name, and keeps the fields", async () => {
+    await createPublishedBot();
+    const avatar = { version: 1, type: "blob", shape: "hexagon", color: "#60a5fa" };
+
+    const result = (await host.harness.behavior.callRpc("importBots", {
+      json: exportFile([
+        exportedBot({
+          avatar,
+          emoji: "🧠",
+          instructions: "Imported instructions",
+          project: { id: "old-project-id", name: "Work" },
+        }),
+      ]),
+    })) as {
+      imported: number;
+      published: number;
+      drafts: number;
+      bots: { botId: string; name: string; status: string }[];
+    };
+
+    expect(result).toMatchObject({
+      imported: 1,
+      published: 1,
+      drafts: 0,
+      bots: [{ name: "Pirate (2)", status: "published" }],
+    });
+
+    const importedId = result.bots[0]!.botId;
+    expect(
+      await host.harness.behavior.callRpc("getBot", { botId: importedId }),
+    ).toMatchObject({
+      bot: {
+        name: "Pirate (2)",
+        emoji: "🧠",
+        avatar,
+        instructions: "Imported instructions",
+        providerId: "codex",
+        model: "gpt-5.5",
+        reasoningLevel: "medium",
+        projectId: "proj_work",
+        status: "published",
+      },
+    });
+  });
+
+  it("imports incomplete or invalid bots as drafts and clears unknown projects", async () => {
+    const result = (await host.harness.behavior.callRpc("importBots", {
+      json: exportFile([
+        exportedBot({
+          name: "Missing provider",
+          providerId: "unknown-provider",
+          project: { id: "old-project-id", name: "Old project" },
+        }),
+        exportedBot({ name: "", model: "" }),
+        exportedBot({ name: "Bad model", model: "missing-model" }),
+      ]),
+    })) as {
+      imported: number;
+      published: number;
+      drafts: number;
+      bots: { botId: string; name: string; status: string }[];
+    };
+
+    expect(result).toMatchObject({
+      imported: 3,
+      published: 0,
+      drafts: 3,
+    });
+    expect(result.bots.map((bot) => bot.status)).toEqual([
+      "draft",
+      "draft",
+      "draft",
+    ]);
+
+    expect(
+      await host.harness.behavior.callRpc("getBot", {
+        botId: result.bots[0]!.botId,
+      }),
+    ).toMatchObject({ bot: { projectId: null, status: "draft" } });
+    expect(
+      await host.harness.behavior.callRpc("getBot", {
+        botId: result.bots[2]!.botId,
+      }),
+    ).toMatchObject({ bot: { model: "missing-model", status: "draft" } });
+  });
+
+  it("rejects invalid JSON and malformed export files", async () => {
+    await expect(
+      host.harness.behavior.callRpc("importBots", { json: "not json" }),
+    ).rejects.toThrow("Invalid JSON file");
+    await expect(
+      host.harness.behavior.callRpc("importBots", {
+        json: JSON.stringify({ format: "something-else", version: 1 }),
+      }),
+    ).rejects.toThrow("Invalid bots export");
+  });
+});

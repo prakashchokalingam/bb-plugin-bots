@@ -9,6 +9,8 @@ import {
   AVATAR_SHAPES,
   clampInstructions,
   draftBlockers,
+  EXPORT_FORMAT,
+  EXPORT_VERSION,
   MAX_INSTRUCTIONS,
   MAX_NAME,
   newBotId,
@@ -17,7 +19,10 @@ import {
   renderBotInstructions,
   rowToBot,
   sortChats,
+  uniqueBotName,
   type Bot,
+  type BotExportEntry,
+  type BotExportFile,
   type BotRow,
 } from "./bots.js";
 
@@ -58,6 +63,42 @@ const BotPatchSchema = z
   })
   .partial()
   .strict();
+
+const ExportProjectSchema = z
+  .object({ id: z.string(), name: z.string() })
+  .strict();
+
+const ExportBotSchema = z
+  .object({
+    name: z.string().max(MAX_NAME),
+    emoji: z.string().min(1).max(16),
+    avatar: AvatarSchema.nullable(),
+    instructions: z.string().max(MAX_INSTRUCTIONS),
+    providerId: z.string(),
+    model: z.string(),
+    reasoningLevel: ReasoningLevel.nullable(),
+    project: ExportProjectSchema.nullable(),
+  })
+  .strict();
+
+const ExportFileSchema = z
+  .object({
+    format: z.literal(EXPORT_FORMAT),
+    version: z.literal(EXPORT_VERSION),
+    exportedAt: z.string(),
+    bots: z.array(ExportBotSchema).min(1).max(1000),
+  })
+  .strict();
+
+function exportFilenameSlug(name: string): string {
+  const slug = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40);
+  return slug.length > 0 ? slug : "untitled";
+}
 
 const ChatSchema = z.object({
   threadId: z.string(),
@@ -145,6 +186,32 @@ export const rpcContract = defineRpcContract({
   deleteBot: {
     input: z.object({ botId: z.string() }).strict(),
     output: z.object({ ok: z.boolean() }),
+  },
+  exportBots: {
+    input: z
+      .object({
+        botIds: z.array(z.string().min(1)).min(1).max(1000),
+      })
+      .strict(),
+    output: z.object({
+      data: ExportFileSchema,
+      filename: z.string(),
+    }),
+  },
+  importBots: {
+    input: z.object({ json: z.string().min(1).max(5_000_000) }).strict(),
+    output: z.object({
+      imported: z.number().int(),
+      published: z.number().int(),
+      drafts: z.number().int(),
+      bots: z.array(
+        z.object({
+          botId: z.string(),
+          name: z.string(),
+          status: z.enum(["draft", "published"]),
+        }),
+      ),
+    }),
   },
   listChats: {
     input: z.object({ botId: z.string() }).strict(),
@@ -283,6 +350,28 @@ export default async function plugin(bb: BbPluginApi) {
     bb.realtime.publish("bots", { changedAt: Date.now() });
   }
 
+  function persistBot(bot: Bot): void {
+    db.prepare(
+      `INSERT INTO bots (id, name, emoji, instructions, provider_id, model,
+                         reasoning_level, project_id, status, created_at, updated_at, avatar_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      bot.id,
+      bot.name,
+      bot.emoji,
+      bot.instructions,
+      bot.providerId,
+      bot.model,
+      bot.reasoningLevel,
+      bot.projectId,
+      bot.status,
+      bot.createdAt,
+      bot.updatedAt,
+      bot.avatar ? JSON.stringify(bot.avatar) : null,
+    );
+    botsById.set(bot.id, bot);
+  }
+
   bb.rpc.register(rpcContract, {
     listBots: () => ({
       bots: [...botsById.values()].sort((a, b) => b.updatedAt - a.updatedAt),
@@ -309,25 +398,7 @@ export default async function plugin(bb: BbPluginApi) {
         createdAt: now,
         updatedAt: now,
       };
-      db.prepare(
-        `INSERT INTO bots (id, name, emoji, instructions, provider_id, model,
-                           reasoning_level, project_id, status, created_at, updated_at, avatar_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(
-        bot.id,
-        bot.name,
-        bot.emoji,
-        bot.instructions,
-        bot.providerId,
-        bot.model,
-        bot.reasoningLevel,
-        bot.projectId,
-        bot.status,
-        bot.createdAt,
-        bot.updatedAt,
-        JSON.stringify(bot.avatar),
-      );
-      botsById.set(bot.id, bot);
+      persistBot(bot);
       announce();
       return { botId: bot.id };
     },
@@ -414,6 +485,168 @@ export default async function plugin(bb: BbPluginApi) {
       }
       announce();
       return { ok: true };
+    },
+
+    exportBots: async ({ botIds }) => {
+      const selected: Bot[] = [];
+      const seen = new Set<string>();
+      for (const botId of botIds) {
+        if (seen.has(botId)) continue;
+        seen.add(botId);
+        const bot = botsById.get(botId);
+        if (bot !== undefined) selected.push(bot);
+      }
+      if (selected.length === 0) {
+        throw new Error("No bots selected to export");
+      }
+
+      const projects = await bb.sdk.projects.list();
+      const projectNames = new Map(
+        projects.map((project) => [project.id, project.name]),
+      );
+      const exportedAt = new Date().toISOString();
+      const bots: BotExportEntry[] = selected.map((bot) => ({
+        name: bot.name,
+        emoji: bot.emoji,
+        avatar: bot.avatar ?? null,
+        instructions: bot.instructions,
+        providerId: bot.providerId,
+        model: bot.model,
+        reasoningLevel: bot.reasoningLevel,
+        project:
+          bot.projectId === null
+            ? null
+            : {
+                id: bot.projectId,
+                name: projectNames.get(bot.projectId) ?? "",
+              },
+      }));
+      const data: BotExportFile = {
+        format: EXPORT_FORMAT,
+        version: EXPORT_VERSION,
+        exportedAt,
+        bots,
+      };
+      const filename =
+        selected.length === 1
+          ? `bb-bot-${exportFilenameSlug(selected[0]!.name)}.json`
+          : `bb-bots-${exportedAt.slice(0, 10)}.json`;
+      return { data, filename };
+    },
+
+    importBots: async ({ json }) => {
+      let raw: unknown;
+      try {
+        raw = JSON.parse(json);
+      } catch {
+        throw new Error("Invalid JSON file");
+      }
+      const parsed = ExportFileSchema.safeParse(raw);
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0];
+        const where =
+          issue !== undefined && issue.path.length > 0
+            ? issue.path.join(".")
+            : "file";
+        throw new Error(
+          `Invalid bots export: ${where} ${issue?.message ?? "is invalid"}`,
+        );
+      }
+
+      const [providers, projects] = await Promise.all([
+        bb.sdk.providers.list(),
+        bb.sdk.projects.list(),
+      ]);
+      const providerById = new Map(
+        providers.map((provider) => [provider.id, provider]),
+      );
+      const projectIdByName = new Map<string, string>();
+      for (const project of projects) {
+        if (!projectIdByName.has(project.name)) {
+          projectIdByName.set(project.name, project.id);
+        }
+      }
+
+      const takenNames = new Set<string>();
+      for (const existing of botsById.values()) {
+        const key = existing.name.trim().toLowerCase();
+        if (key.length > 0) takenNames.add(key);
+      }
+
+      const modelIdsByProvider = new Map<
+        string,
+        Promise<Set<string> | null>
+      >();
+      function modelIdsFor(
+        providerId: string,
+      ): Promise<Set<string> | null> {
+        let pending = modelIdsByProvider.get(providerId);
+        if (pending === undefined) {
+          pending = bb.sdk.providers.models({ providerId }).then(
+            (options) =>
+              new Set(options.models.map((model) => model.id)),
+            () => null,
+          );
+          modelIdsByProvider.set(providerId, pending);
+        }
+        return pending;
+      }
+
+      const now = Date.now();
+      const imported: {
+        botId: string;
+        name: string;
+        status: Bot["status"];
+      }[] = [];
+      for (const [index, item] of parsed.data.bots.entries()) {
+        const name = uniqueBotName(item.name, takenNames);
+        if (name.length > 0) takenNames.add(name.toLowerCase());
+
+        const projectId =
+          item.project !== null && item.project.name.length > 0
+            ? (projectIdByName.get(item.project.name) ?? null)
+            : null;
+
+        let canPublish =
+          name.length > 0 &&
+          item.providerId.length > 0 &&
+          item.model.length > 0;
+        if (canPublish) {
+          const provider = providerById.get(item.providerId);
+          if (provider === undefined || !provider.available) {
+            canPublish = false;
+          } else {
+            const modelIds = await modelIdsFor(item.providerId);
+            if (modelIds === null || !modelIds.has(item.model)) {
+              canPublish = false;
+            }
+          }
+        }
+
+        const bot: Bot = {
+          id: newBotId(),
+          name,
+          emoji: item.emoji,
+          avatar: item.avatar ?? null,
+          instructions: clampInstructions(item.instructions),
+          providerId: item.providerId,
+          model: item.model,
+          reasoningLevel: item.reasoningLevel,
+          projectId,
+          status: canPublish ? "published" : "draft",
+          createdAt: now + index,
+          updatedAt: now + index,
+        };
+        persistBot(bot);
+        imported.push({ botId: bot.id, name: bot.name, status: bot.status });
+      }
+      announce();
+      return {
+        imported: imported.length,
+        published: imported.filter((bot) => bot.status === "published").length,
+        drafts: imported.filter((bot) => bot.status === "draft").length,
+        bots: imported,
+      };
     },
 
     // Two threads.list calls (active, archived) run concurrently — still
